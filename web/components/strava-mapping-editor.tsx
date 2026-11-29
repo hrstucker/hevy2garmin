@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { withBasePath } from "@/lib/base-path";
+import { STRAVA_EXERCISE_GROUPS } from "@/lib/strava/strava-mappings";
 
 type Props = {
   titles:string[];
@@ -21,10 +22,21 @@ export function StravaMappingEditor({titles,saved,suggestions,supported,caveats}
   const [saving,setSaving]=useState<string|null>(null);
   const [messages,setMessages]=useState<Record<string,string>>({});
   const [filter,setFilter]=useState("");
+  const [optionFilter,setOptionFilter]=useState<Record<string,string>>({});
   const [scope,setScope]=useState<"all"|"pending"|"edited">("all");
 
   const sortedTitles=useMemo(()=>[...titles].sort(collator.compare),[titles]);
-  const sortedOptions=useMemo(()=>[...supported].sort(collator.compare),[supported]);
+  const optionGroups=useMemo(()=>{
+    const allowed=new Set(supported);
+    const assigned=new Set<string>();
+    const groups=Object.entries(STRAVA_EXERCISE_GROUPS).sort(([a],[b])=>collator.compare(a,b)).map(([label,types])=>{
+      const options=types.filter(type=>allowed.has(type)&&!assigned.has(type)).sort(collator.compare);
+      options.forEach(type=>assigned.add(type));
+      return {label,options};
+    });
+    const remaining=supported.filter(type=>!assigned.has(type)).sort(collator.compare);
+    return remaining.length?[...groups,{label:"Outros",options:remaining}]:groups;
+  },[supported]);
   const visible=sortedTitles.filter(title=>{
     if(filter && !normalized(title).includes(normalized(filter)))return false;
     const current=choices[title]??"";
@@ -90,7 +102,7 @@ export function StravaMappingEditor({titles,saved,suggestions,supported,caveats}
           </select>
         </label>
       </div>
-      <p className="text-xs text-text-secondary">Ordenação alfabética em português para os exercícios e para as opções do Strava. Escolher uma opção não a salva automaticamente.</p>
+      <p className="text-xs text-text-secondary">Exercícios em ordem alfabética e opções do Strava agrupadas por movimento. Escolher uma opção não a salva automaticamente.</p>
     </div>
     <div className="rounded-xl border border-border bg-surface-elevated divide-y divide-border">
       {visible.length===0 && <p className="p-4 text-text-secondary">Nenhum exercício encontrado para este filtro.</p>}
@@ -98,6 +110,9 @@ export function StravaMappingEditor({titles,saved,suggestions,supported,caveats}
         const selected=choices[title]??"";
         const committed=persisted[title]??"";
         const dirty=selected!==committed;
+        const query=normalized(optionFilter[title]??"").trim().replace(/[_-]+/g," ");
+        const matches=(type:string,label:string)=>type===selected || !query || query.split(/\s+/).every(term=>normalized(type.replace(/_/g," ")+" "+label).includes(term));
+        const groups=optionGroups.map(({label,options})=>({label,options:options.filter(type=>matches(type,label))})).filter(group=>group.options.length);
         return <div key={title} className="p-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
           <div>
             <div className="font-medium text-sm">{title}</div>
@@ -111,14 +126,25 @@ export function StravaMappingEditor({titles,saved,suggestions,supported,caveats}
               {dirty?"Alteração não salva":committed?"Confirmado no banco":"Não mapeado"}
             </div>
           </div>
-          <label className="text-xs text-text-secondary">
+          <div className="space-y-1">
+          <label className="block text-xs text-text-secondary">
+            Filtrar opções do Strava
+            <input value={optionFilter[title]??""} onChange={e=>setOptionFilter(prev=>({...prev,[title]:e.target.value}))}
+              placeholder="Nome ou código em inglês (ex.: face pull)"
+              className="block w-full mt-1 p-2 rounded-md bg-base text-text border border-border"/>
+          </label>
+          <label className="block text-xs text-text-secondary">
             Exercício equivalente no Strava
             <select className="block w-full mt-1 p-2 rounded-md bg-base text-text border border-border"
               value={selected} onChange={e=>choose(title,e.target.value)}>
               <option value="">Não mapeado (bloqueia exportação)</option>
-              {sortedOptions.map(type=><option key={type} value={type}>{type}</option>)}
+              {groups.map(({label,options})=><optgroup key={label} label={label}>
+                {options.map(type=><option key={type} value={type}>{type}</option>)}
+              </optgroup>)}
             </select>
           </label>
+          {groups.length===0 && <p className="text-xs text-text-secondary">Nenhuma opção corresponde ao filtro.</p>}
+          </div>
           <div className="flex items-center gap-2">
             <button type="button" disabled={saving!==null || (!dirty && committed!=="")}
               className="rounded-md px-3 py-2 text-sm font-medium bg-surface-hover border border-border disabled:opacity-50"
